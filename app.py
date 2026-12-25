@@ -1,6 +1,6 @@
 """Local HTTP API and transactional outbox worker for the wallet exercise."""
 import argparse
-from contextlib import closing
+from http.client import HTTPException
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -8,7 +8,7 @@ import re
 import sqlite3
 from threading import Event, Thread
 import time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import (
     HTTPRedirectHandler, ProxyHandler, Request, build_opener,
@@ -42,10 +42,12 @@ class LocalGateways:
                 payload = json.loads(response.read(MAX_BODY))
             return payload["data"]["authorization"] is True
         except HTTPError as error:
-            if error.code in (401, 403):
+            code = error.code
+            error.close()
+            if code in (401, 403):
                 return False
             raise WalletError(503, "authorizer_unavailable") from None
-        except (URLError, TimeoutError, KeyError, ValueError, TypeError):
+        except (OSError, HTTPException, KeyError, ValueError, TypeError):
             raise WalletError(503, "authorizer_unavailable") from None
 
     def notify(self, transfer_id, payee):
@@ -57,7 +59,10 @@ class LocalGateways:
         try:
             with self.client.open(request, timeout=self.timeout) as response:
                 return 200 <= response.status < 300
-        except (URLError, TimeoutError):
+        except HTTPError as error:
+            error.close()
+            return False
+        except (OSError, HTTPException):
             return False
 
 
